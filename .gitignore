@@ -1,5 +1,6 @@
 in/
 openapi.json
+discovery.json
 .vscode/
 
 # Logs
