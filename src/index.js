@@ -258,15 +258,62 @@ function processResource(data, srGlobalRefParameters) {
   return {paths: srPaths, tags: _.uniq(srTags)};
 }
 
+// Many Google APIs (e.g. OS Config, Pub/Sub) share the same templated `path`
+// (such as 'v1/{+name}') between many operations, which makes distinct
+// operations collide on a single OpenAPI path. `flatPath` is unique per
+// operation, but uses placeholders (e.g. {projectsId}) that are not declared
+// in `parameters`. Replace the path parameters that are absent from `flatPath`
+// with one required string path parameter per `flatPath` placeholder.
+function expandFlatPath(method) {
+  if (!method.flatPath)
+    return method;
+
+  const placeholders = _.uniq(Array.from(method.flatPath.matchAll(/\{([^}]+)\}/g), m => m[1]));
+  const parameters = method.parameters || {};
+  const removed = _.keys(parameters).filter(name =>
+    parameters[name].location === 'path' && placeholders.indexOf(name) === -1);
+  const added = placeholders.filter(name => !(name in parameters));
+
+  if (_.isEmpty(removed) && _.isEmpty(added))
+    return method;
+
+  const result = _.cloneDeep(method);
+  result.parameters = _.omit(result.parameters, removed);
+
+  // Only a single original parameter can be mapped unambiguously.
+  const original = (removed.length === 1) ? parameters[removed[0]] : undefined;
+  for (const name of added) {
+    const param = {
+      type: 'string',
+      location: 'path',
+      required: true,
+      description: (original && original.description) || ('Path segment {' + name + '} of the resource name.')
+    };
+    if (original) {
+      param['x-google-original-param'] = removed[0];
+      if (original.pattern)
+        param['x-google-param-pattern'] = original.pattern;
+    }
+    result.parameters[name] = param;
+  }
+
+  if (result.parameterOrder) {
+    // Keep positional order: swap each removed parameter for the generated ones.
+    result.parameterOrder = _.uniq(_.flatMap(result.parameterOrder, name =>
+      (removed.indexOf(name) === -1) ? [name] : added));
+  }
+  return result;
+}
+
 function processMethodList(data) {
   if (!('methods' in data))
     return {};
 
   let srPaths = {};
   for (let key in data.methods) {
-    let method = data.methods[key];
+    let method = expandFlatPath(data.methods[key]);
     let httpMethod = method.httpMethod.toLowerCase();
-    let path = method.path;
+    let path = method.flatPath || method.path;
     if (path[0] !== '/')
       path = '/' + path;
 
@@ -420,6 +467,11 @@ function processParameter(name, param) {
     _.extend(srParam.schema, processType(param));
 
   _.extend(srParam.schema, { default: processDefault(srParam.schema) });
+
+  _.each(param, function (value, key) {
+    if (key.indexOf('x-google-') === 0)
+      srParam[key] = value;
+  });
 
   assert.ok(!(('schema' in srParam) && ('type' in srParam)), 'output parameter cannot contain schema and type');
 

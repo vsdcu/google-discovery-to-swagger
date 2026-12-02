@@ -3,6 +3,7 @@ const converter = require('./index.js');
 
 const filename = process.argv[2];
 if (!filename) process.exit(0);
+const outFile = process.argv[3] || './openapi.json';
 
 const s = fs.readFileSync(filename,'utf8');
 const o = JSON.parse(s);
@@ -10,4 +11,4 @@ const o = JSON.parse(s);
 const openapi = converter.convert(o);
 const out = JSON.stringify(openapi,null,2);
 
-fs.writeFileSync('./openapi.json',out,'utf8');
+fs.writeFileSync(outFile,out,'utf8');
